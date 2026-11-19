@@ -1,0 +1,38 @@
+type: claude_code
+binary: /usr/local/bin/claude-nomos
+docker_template: configs/agents/docker_nomos.j2
+permission_mode: bypassPermissions
+version: "2.1.252"
+timeout: 900
+env:
+  IS_SANDBOX: "1"
+  NOMOS_CONTAINER_SANDBOX: "1"
+  NOMOS_ADVISORY_STYLE: "terse"
+cost_limits:
+  cost_limit: 0
+  step_limit: 100
+  net_cost_limit: 0
+settings:
+  hooks:
+    SessionStart:
+      - hooks:
+          - type: command
+            command: "/usr/local/bin/nomos hook session-start --container-sandbox --advisory-style terse"
+            timeout: 10
+    PreToolUse:
+      - matcher: "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|WebFetch|WebSearch|Task.*|mcp__.*"
+        hooks:
+          - type: command
+            command: "/usr/local/bin/nomos hook pre-tool --container-sandbox --advisory-style terse"
+            timeout: 10
+    PostToolUse:
+      - matcher: "Write|Edit|MultiEdit|NotebookEdit"
+        hooks:
+          - type: command
+            command: "/usr/local/bin/nomos hook post-tool --container-sandbox --advisory-style terse --budget-sec 900"
+            timeout: 15
+    Stop:
+      - hooks:
+          - type: command
+            command: "/usr/local/bin/nomos hook stop --container-sandbox --advisory-style terse"
+            timeout: 15
