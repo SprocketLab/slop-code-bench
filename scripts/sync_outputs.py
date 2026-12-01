@@ -1,14 +1,13 @@
 """Sync finished run outputs with the shared S3 bucket.
 
 Pulls every finished run from S3, then pushes your own finished runs.
+Pull never overwrites files in your own runs; local copies win there.
 Nothing is ever deleted on either side.
 
 A run folder qualifies when it sits at <model>/<run>, its name follows
 YYMMDD_<problem>_<agent>_<prompt>_<thinking>_<run#>_<github-user>, and it
 contains result.json.
 You only upload runs that end with your own GitHub username.
-
-Untested against the live bucket; try --dry-run first.
 
 Usage:
     uv run python scripts/sync_outputs.py [--dry-run] [--profile NAME]
@@ -27,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import boto3
+from boto3.s3.transfer import TransferConfig
 from botocore.exceptions import BotoCoreError
 from botocore.exceptions import ClientError
 
@@ -37,6 +37,14 @@ DEFAULT_BUCKET = "byu-cs401r-slopcoderuns"
 DEFAULT_PREFIX = "outputs"
 FINISHED_MARKER = "result.json"
 EXCLUDED_DIRS = {".venv", "__pycache__", "node_modules", ".pytest_cache"}
+
+MIB = 1024 * 1024
+
+# boto3's default part size. Pinned so multipart ETags can be recomputed.
+PART_SIZE = 8 * MIB
+TRANSFER_CONFIG = TransferConfig(
+    multipart_threshold=PART_SIZE, multipart_chunksize=PART_SIZE
+)
 
 RUN_NAME_RE = re.compile(
     rf"^\d{{6}}_.+_\d+_(?P<user>{GITHUB_LOGIN_PATTERN})$"
@@ -54,17 +62,43 @@ def run_owner(run_name: str) -> str | None:
     return match["user"] if match else None
 
 
+def iter_chunks(path: Path, size: int = MIB):
+    with path.open("rb") as f:
+        while chunk := f.read(size):
+            yield chunk
+
+
+def part_digests(path: Path, part_size: int) -> list[bytes]:
+    return [
+        hashlib.md5(chunk, usedforsecurity=False).digest()
+        for chunk in iter_chunks(path, part_size)
+    ]
+
+
+def multipart_etag(path: Path, part_size: int) -> str:
+    digests = part_digests(path, part_size)
+    joined = hashlib.md5(b"".join(digests), usedforsecurity=False)
+    return f"{joined.hexdigest()}-{len(digests)}"
+
+
 def same_content(path: Path, remote: RemoteObject) -> bool:
-    """Compare by size, plus MD5 when the ETag is a plain MD5."""
+    """Compare size, then the local file's ETag against the remote one."""
     if not path.is_file() or path.stat().st_size != remote.size:
         return False
 
-    # Multipart ETags contain "-" and are not an MD5 of the file.
-    if "-" in remote.etag:
-        return True
-    return (
-        hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
-        == remote.etag
+    if "-" not in remote.etag:
+        whole = hashlib.md5(usedforsecurity=False)
+        for chunk in iter_chunks(path):
+            whole.update(chunk)
+        return whole.hexdigest() == remote.etag
+
+    # A multipart ETag is the MD5 of the part MD5s plus "-<parts>".
+    # Try the pinned part size, then the whole-MiB size that yields that count.
+    parts = int(remote.etag.rsplit("-", 1)[1])
+    guessed = -(-remote.size // parts // MIB) * MIB or MIB
+    return any(
+        multipart_etag(path, size) == remote.etag
+        for size in dict.fromkeys((PART_SIZE, guessed))
     )
 
 
@@ -135,13 +169,21 @@ def local_path(args, key: str) -> Path:
     return args.outputs_dir / key[len(args.prefix) + 1 :]
 
 
-def pull(s3, args, objects) -> int:
+def needs_pull(path: Path, remote: RemoteObject, *, own_run: bool) -> bool:
+    # Your own runs only gain missing files, so local edits survive.
+    if own_run:
+        return not path.exists()
+    return not same_content(path, remote)
+
+
+def pull(s3, args, objects, user) -> int:
     batches = []
     for run, keys in sorted(group_remote_runs(objects, args.prefix).items()):
+        own_run = run_owner(run.split("/")[1]) == user
         pending = [
             key
             for key in marker_last(keys)
-            if not same_content(local_path(args, key), objects[key])
+            if needs_pull(local_path(args, key), objects[key], own_run=own_run)
         ]
         if pending:
             print(f"pull {run}  ({len(pending)} files)")
@@ -176,7 +218,9 @@ def push(s3, args, objects, user) -> int:
             batches.append(pending)
 
     def upload(key: str) -> None:
-        s3.upload_file(str(local_path(args, key)), args.bucket, key)
+        s3.upload_file(
+            str(local_path(args, key)), args.bucket, key, Config=TRANSFER_CONFIG
+        )
 
     if not args.dry_run:
         transfer(batches, upload, args.workers)
@@ -236,7 +280,7 @@ def main() -> int:
         )
         return 1
 
-    pulled = 0 if args.push_only else pull(s3, args, objects)
+    pulled = 0 if args.push_only else pull(s3, args, objects, user)
     pushed = 0 if args.pull_only else push(s3, args, objects, user)
 
     verb = "would transfer" if args.dry_run else "transferred"
