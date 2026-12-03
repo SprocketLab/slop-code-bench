@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import fcntl
 import os
+import shutil
 import socket
 import stat
 import sys
 import tempfile
 from contextlib import closing
 from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -81,11 +83,29 @@ def _fd_path(fd: int) -> Path:
 
 
 class Isolation:
-    def __init__(self, original_dirs: set[Path], temporary_root: Path) -> None:
+    def __init__(
+        self,
+        original_dirs: set[Path],
+        temporary_root: Path,
+        original_docker_config: Path,
+    ) -> None:
         self.original_dirs = original_dirs
         self.temporary_root = temporary_root
+        self.original_docker_config = original_docker_config
         self.is_t1 = False
         self.violations: list[str] = []
+        self.skipped_tests = 0
+
+    @cached_property
+    def live_docker_config(self) -> Path:
+        config = self.temporary_root / "docker-live"
+        config.mkdir(mode=0o700)
+        source = self.original_docker_config
+        if (source / "config.json").is_file():
+            shutil.copyfile(source / "config.json", config / "config.json")
+        if (source / "contexts").is_dir():
+            shutil.copytree(source / "contexts", config / "contexts")
+        return config
 
     def deny(self, message: str) -> None:
         self.violations.append(message)
@@ -178,7 +198,11 @@ sys.addaudithook(_audit)
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_sessionstart(session: pytest.Session) -> Iterator[None]:
     global _isolation
+    original_docker_config = Path(
+        os.environ.get("DOCKER_CONFIG") or Path.home() / ".docker"
+    ).resolve()
     original_dirs = {Path.home().resolve()}
+    original_dirs.add(original_docker_config)
     original_dirs.update(
         Path(value).resolve()
         for name in _USER_DIRS
@@ -196,7 +220,10 @@ def pytest_sessionstart(session: pytest.Session) -> Iterator[None]:
         path.mkdir(mode=0o700)
         patch.setenv(name, str(path))
     patch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-    _isolation = Isolation(original_dirs, root)
+    docker_config = root / "docker"
+    docker_config.mkdir(mode=0o700)
+    patch.setenv("DOCKER_CONFIG", str(docker_config))
+    _isolation = Isolation(original_dirs, root, original_docker_config)
     return (yield)
 
 
@@ -205,11 +232,15 @@ def pytest_runtest_protocol(
     item: pytest.Item, nextitem: pytest.Item | None
 ) -> Iterator[bool]:
     assert _isolation is not None
-    _isolation.is_t1 = not (
-        item.get_closest_marker("boundary") or item.get_closest_marker("live")
-    )
+    live = item.get_closest_marker("live")
+    _isolation.is_t1 = not (item.get_closest_marker("boundary") or live)
     try:
-        return (yield)
+        with pytest.MonkeyPatch.context() as patch:
+            if live:
+                patch.setenv(
+                    "DOCKER_CONFIG", str(_isolation.live_docker_config)
+                )
+            return (yield)
     finally:
         _isolation.is_t1 = False
 
@@ -237,6 +268,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    assert _isolation is not None
+    if report.skipped and not hasattr(report, "wasxfail"):
+        _isolation.skipped_tests += 1
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     global _isolation
@@ -246,10 +283,15 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             for message in dict.fromkeys(_isolation.violations):
                 reporter.write_line(message, red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
-    if session.config.getoption("--fail-on-skip") and reporter.stats.get(
-        "skipped"
+    if (
+        session.config.getoption("--fail-on-skip")
+        and _isolation is not None
+        and _isolation.skipped_tests
     ):
-        reporter.write_line("The gate requires zero skipped tests", red=True)
+        if reporter is not None:
+            reporter.write_line(
+                "The gate requires zero skipped tests", red=True
+            )
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
     _isolation = None
 

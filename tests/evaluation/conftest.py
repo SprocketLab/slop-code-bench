@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import os
 from pathlib import Path
 
 import pytest
@@ -23,4 +26,6 @@ def docker_environment_spec() -> DockerEnvironmentSpec:
         / "configs/environments/docker-python3.12-uv.yaml"
     ).open("r") as f:
         environment_config = yaml.safe_load(f)
+    # The evaluator writes to directories owned by the pytest runner.
+    environment_config["docker"]["user"] = f"{os.getuid()}:{os.getgid()}"
     return DockerEnvironmentSpec.model_validate(environment_config)
