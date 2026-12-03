@@ -197,6 +197,7 @@ def test_docker_executor_rejects_runtime_launch_failures(tmp_path, monkeypatch):
         executor((str(executable), "-c", "pass"))
 
 
+@pytest.mark.boundary
 def test_locked_interpreter_hash_must_match_measurement_runtime(tmp_path):
     target = tmp_path / "src/a.py"
     target.parent.mkdir(parents=True)
@@ -221,6 +222,7 @@ def six_statements(prefix=""):
     )
 
 
+@pytest.mark.boundary
 def test_raw_evidence_recomputes_comments_docstrings_multiline_and_deterministically(
     tmp_path,
 ):
@@ -245,6 +247,7 @@ sentinel = 1; match = sentinel
     assert first.evidence.parser_tokenizer_schema_id
 
 
+@pytest.mark.boundary
 @pytest.mark.parametrize(
     ("code", "source"),
     (
@@ -292,6 +295,7 @@ def test_every_observable_allowlisted_ruff_rule_uses_real_isolated_subprocess(
     recompute(result)
 
 
+@pytest.mark.boundary
 def test_allowlist_includes_the_frozen_sim111_boundary(tmp_path):
     result = produce(tmp_path, "x = 1\n")
     assert RUFF_RULES == (
@@ -311,6 +315,7 @@ def test_allowlist_includes_the_frozen_sim111_boundary(tmp_path):
     )
 
 
+@pytest.mark.boundary
 def test_sim111_source_behavior_is_reported_as_sim110(tmp_path):
     result = produce(
         tmp_path,
@@ -322,6 +327,7 @@ def test_sim111_source_behavior_is_reported_as_sim110(tmp_path):
     recompute(result)
 
 
+@pytest.mark.boundary
 def test_repo_ruff_configuration_is_ignored(tmp_path):
     (tmp_path / "pyproject.toml").write_text(
         "[tool.ruff.lint]\nignore = ['SIM102']\n"
@@ -330,6 +336,7 @@ def test_repo_ruff_configuration_is_ignored(tmp_path):
     assert {row.code for row in result.evidence.ruff.diagnostics} == {"SIM102"}
 
 
+@pytest.mark.boundary
 def test_ruff_end_row_at_column_one_is_excluded_from_verbosity(
     tmp_path, monkeypatch
 ):
@@ -410,6 +417,7 @@ def test_ruff_rejects_wrong_version_and_unsupported_rules(
         _ruff(PYTHON, tmp_path, ("src/a.py",))
 
 
+@pytest.mark.boundary
 def test_clone_boundaries_nested_maximal_overlap_literals_and_renames(tmp_path):
     source = (
         six_statements("a_")
@@ -445,6 +453,7 @@ def test_clone_boundaries_nested_maximal_overlap_literals_and_renames(tmp_path):
     ]
 
 
+@pytest.mark.boundary
 def test_diagnostic_clone_overlap_counts_once_and_cross_root_process_is_stable(
     tmp_path,
 ):
@@ -463,6 +472,7 @@ def test_diagnostic_clone_overlap_counts_once_and_cross_root_process_is_stable(
     )
 
 
+@pytest.mark.boundary
 def test_syntax_and_token_failures_are_rejected(tmp_path):
     for source in ("def broken(:\n", b"\xff"):
         target = tmp_path / "src/a.py"
@@ -484,6 +494,7 @@ def test_syntax_and_token_failures_are_rejected(tmp_path):
             )
 
 
+@pytest.mark.boundary
 def test_symbol_universe_boundaries_and_exact_erosion_mass(tmp_path):
     symbols = (
         {
@@ -540,6 +551,7 @@ def test_symbol_universe_boundaries_and_exact_erosion_mass(tmp_path):
     assert produce(tmp_path / "empty", "x = 1\n").erosion == Decimal(1)
 
 
+@pytest.mark.boundary
 @pytest.mark.parametrize(
     "symbol",
     (
@@ -600,6 +612,7 @@ def test_malformed_nonpositive_and_duplicate_symbol_evidence_is_rejected(
         produce(tmp_path / "duplicate", "x = 1\n", (duplicate, duplicate))
 
 
+@pytest.mark.boundary
 @pytest.mark.parametrize(
     "symbol",
     (
@@ -656,6 +669,7 @@ def test_non_string_evidence_mapping_keys_are_rejected(tmp_path):
         )
 
 
+@pytest.mark.boundary
 def test_missing_and_duplicate_file_joins_and_zero_production_loc_are_rejected(
     tmp_path,
 ):
@@ -722,6 +736,7 @@ def test_production_deadline_accepts_only_public_integer_seconds(
         )
 
 
+@pytest.mark.boundary
 def test_bounded_worker_deadline_allows_internal_millisecond_injection(
     tmp_path: Path,
 ) -> None:

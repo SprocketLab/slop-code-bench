@@ -2204,19 +2204,6 @@ class TestPytestRunnerRunMethod:
         )
 
 
-def docker_available() -> bool:
-    """Check if Docker is available and running."""
-    from docker.errors import DockerException
-
-    from slop_code.execution.docker_runtime import docker_client
-
-    try:
-        docker_client().ping()
-        return True
-    except DockerException:
-        return False
-
-
 class TestCopyTestsFromProblem:
     """Regression tests for copying tests from problem directory to workspace."""
 
@@ -2811,10 +2798,8 @@ class TestSnapshotLocationRegression:
         mock_ini.assert_called_once_with(workspace_path)
 
 
-@pytest.mark.skipif(
-    not docker_available(),
-    reason="Docker is not available or not running",
-)
+@pytest.mark.live
+@pytest.mark.usefixtures("skip_if_no_docker")
 class TestPytestRunnerE2E:
     """End-to-end tests that require actual Docker and problem setup."""
 

@@ -83,6 +83,9 @@ build-backend = "hatchling.build"
 [project.scripts]
 "slop-code" = "slop_code.entrypoints.cli:app"
 
+[tool.uv]
+required-version = "==0.13.7"
+
 [dependency-groups]
 dev = [
     "pytest>=8.4.1",
@@ -96,6 +99,10 @@ dev = [
     "pytest-asyncio>=1.2.0",
     "ty>=0.0.14",
     "vulture>=2.16",
+    "pytest-cov",
+    "import-linter",
+    "shellcheck-py",
+    "shfmt-py",
 ]
 openhands = [
     "openhands-agent-server>=1.0.0a5",
@@ -109,7 +116,11 @@ packages = ["src/slop_code"]
 
 [tool.pytest.ini_options]
 minversion = "6.0"
-addopts = "--import-mode=importlib --ignore=src --ignore=data --ignore=scratch --ignore=tests/evaluation/fixtures --ignore=tests/agent_runner/resources/"
+markers = [
+    "boundary: T2 offline subprocess, git, filesystem, or loopback boundary tests",
+    "live: T3 tests requiring a live Docker daemon or external network/provider",
+]
+addopts = "--strict-markers --import-mode=importlib --ignore=src --ignore=data --ignore=scratch --ignore=tests/mining/fixtures --ignore=tests/evaluation/fixtures --ignore=tests/agent_runner/resources/"
 testpaths = [
     "tests"
 ]
@@ -138,8 +149,10 @@ extend-exclude = [
     ".local/**",
     "scripts/attempts/**",
     "problems/**/solution/**",
-    "problems/**/tests/data/**",
+    "problems/**/tests/**",
+    "experiments/**",
 ]
+force-exclude = true
 show-fixes = true
 
 [tool.ruff.lint.isort]
@@ -188,6 +201,9 @@ ignore=[
 
 [tool.ty.src]
 exclude = [
+    "debug_code/**",
+    "repos/**",
+    "data/**",
     "tests/mining/fixtures/**",
     "tests/evaluation/fixtures/**",
     "tests/agent_runner/resources/**",
@@ -197,7 +213,8 @@ exclude = [
     "scratch/attempts/**",
     "scripts/attempts/**",
     "problems/**/solution/**",
-    "problems/**/tests/data/**",
+    "problems/**/tests/**",
+    "experiments/**",
 ]
 
 
@@ -206,3 +223,23 @@ reportCallInDefaultInitializer = false
 reportAny = false
 reportUnusedCallResult = false
 reportUnannotatedClassAttribute = false
+
+[tool.importlinter]
+root_package = "slop_code"
+
+[[tool.importlinter.contracts]]
+name = "Evaluation uses execution through the lower runtime layer"
+type = "layers"
+layers = ["slop_code.evaluation", "slop_code.execution"]
+
+[[tool.importlinter.contracts]]
+name = "The presentation packages do not import each other"
+type = "independence"
+modules = ["slop_code.dashboard", "slop_code.visualization"]
+
+[tool.coverage.run]
+source = ["slop_code"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 66

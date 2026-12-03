@@ -6,8 +6,6 @@ import hashlib
 import json
 import re
 import shlex
-import subprocess
-import sys
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -15,13 +13,11 @@ from typing import Any, Literal, TypeGuard, TypedDict
 
 from slop_code.common import WORKSPACE_TEST_DIR
 from slop_code.evaluation import coverage_plugin
+from slop_code.evaluation.collection import _locked_evaluator
+from slop_code.evaluation.collection import _locked_evaluator_mounts
 from slop_code.evaluation.config import CheckpointConfig
 from slop_code.evaluation.config import ProblemConfig
 from slop_code.evaluation.config import classify_test_group
-from slop_code.evaluation.locked_environment import LockedEnvironmentError
-from slop_code.evaluation.locked_environment import (
-    ensure_locked_evaluator_environment,
-)
 from slop_code.evaluation.report import CorrectnessResults
 from slop_code.evaluation.report import GroupType
 from slop_code.evaluation.report import TestResult
@@ -55,7 +51,6 @@ INFRA_FAILURE_CODES = {
 MAX_LOG_OUTPUT = 4000
 PYTEST_REPORT_REL_PATH = ".scbench/pytest-report.json"
 CTRF_REPORT_REL_PATH = ".scbench/ctrf-report.json"
-EVALUATOR_CACHE_DIRNAME = ".scbench-evaluator-cache"
 EVALUATOR_PATH_PREFIX = (
     "/bin/sh -c " + shlex.quote('PATH="$1:$PATH"; shift; exec "$@"') + " sh"
 )
@@ -329,81 +324,17 @@ markers =
         logger.debug("Generated pytest.ini", path=str(pytest_ini_path))
 
     def _locked_evaluator_python(self, session: Session) -> Path:
-        """Build the evaluator in the session's execution environment."""
-        parent = self.evaluator_environment_parent
-        if session.spec.type != "docker":
-            environment = ensure_locked_evaluator_environment(
-                parent,
-                self.problem,
-                Path(coverage_plugin.__file__).read_bytes(),
-                Path(sys.executable).resolve().read_bytes(),
-            )
-            self._evaluator_environment = environment
-            return environment.python
-
-        container_parent = (
-            Path(getattr(session.spec, "docker").workdir)
-            / EVALUATOR_CACHE_DIRNAME
+        python, self._evaluator_environment = _locked_evaluator(
+            session, self.evaluator_environment_parent, self.problem
         )
-        mounts: dict[str, dict[str, str] | str] = {
-            str(parent): {"bind": str(container_parent), "mode": "rw"}
-        }
-
-        def run_in_session(target: Path) -> None:
-            relative_target = target.relative_to(parent)
-            command = (
-                f"cd {shlex.quote(str(Path(EVALUATOR_CACHE_DIRNAME) / relative_target))}"
-                " && UV_PROJECT_ENVIRONMENT=.venv uv sync --frozen --no-install-project"
-            )
-            runtime = session.exec(command=command, mounts=mounts)
-            try:
-                result = runtime.execute({}, None, None)
-            finally:
-                runtime.cleanup()
-            if result.exit_code != EXIT_OK:
-                raise subprocess.CalledProcessError(
-                    result.exit_code, command, result.stdout, result.stderr
-                )
-
-        identity_runtime = session.exec(
-            command="python -c 'import hashlib,sys; print(sys.executable); print(hashlib.sha256(open(sys.executable, \"rb\").read()).hexdigest())'"
-        )
-        try:
-            identity = identity_runtime.execute({}, None, None)
-        finally:
-            identity_runtime.cleanup()
-        if identity.exit_code != EXIT_OK:
-            raise LockedEnvironmentError("runtime interpreter identity failed")
-        environment = ensure_locked_evaluator_environment(
-            parent,
-            self.problem,
-            Path(coverage_plugin.__file__).read_bytes(),
-            identity.stdout.encode(),
-            sync_environment=run_in_session,
-        )
-        self._evaluator_environment = environment
-        return (
-            container_parent
-            / environment.root.relative_to(parent)
-            / ".venv"
-            / "bin"
-            / "python"
-        )
+        return python
 
     def _locked_evaluator_mounts(
         self, session: Session
     ) -> dict[str, dict[str, str] | str] | None:
-        if session.spec.type != "docker":
-            return None
-        return {
-            str(self.evaluator_environment_parent): {
-                "bind": str(
-                    Path(getattr(session.spec, "docker").workdir)
-                    / EVALUATOR_CACHE_DIRNAME
-                ),
-                "mode": "rw",
-            }
-        }
+        return _locked_evaluator_mounts(
+            session, self.evaluator_environment_parent
+        )
 
     def _session_platform_identity(
         self, session: Session, evaluator_python: Path

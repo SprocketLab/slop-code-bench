@@ -133,6 +133,7 @@ class TestLocalExecRuntimeSpawn:
                 command="echo test",
             )
 
+    @pytest.mark.boundary
     def test_spawn_runs_setup_commands(
         self, local_spec_with_setup: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -180,6 +181,7 @@ class TestLocalExecRuntimeSpawn:
 
         assert not marker_file.exists()
 
+    @pytest.mark.boundary
     def test_spawn_passes_env_vars_to_setup(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -205,6 +207,7 @@ class TestLocalExecRuntimeSpawn:
         assert "hello_from_env" in output_file.read_text()
 
 
+@pytest.mark.boundary
 class TestLocalExecRuntimeExecute:
     """Tests for LocalExecRuntime.execute()."""
 
@@ -393,6 +396,7 @@ class TestLocalExecRuntimePoll:
         )
         assert runtime.poll() is None
 
+    @pytest.mark.boundary
     def test_poll_returns_exit_code_after_execute(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -450,6 +454,7 @@ class TestLocalExecRuntimeKill:
 class TestLocalExecRuntimeCleanup:
     """Tests for LocalExecRuntime.cleanup()."""
 
+    @pytest.mark.boundary
     def test_cleanup_is_idempotent(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -465,6 +470,7 @@ class TestLocalExecRuntimeCleanup:
         runtime.cleanup()
         runtime.cleanup()
 
+    @pytest.mark.boundary
     def test_cleanup_terminates_descendant_after_parent_exits(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -487,6 +493,7 @@ class TestLocalExecRuntimeCleanup:
             runtime.cleanup()
 
 
+@pytest.mark.boundary
 class TestLocalExecRuntimeIntegration:
     """Integration tests for LocalExecRuntime."""
 

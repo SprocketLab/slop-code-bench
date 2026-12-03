@@ -36,6 +36,8 @@ from slop_code.execution.models import CommandConfig
 from slop_code.execution.models import EnvironmentConfig
 from slop_code.execution.models import SetupConfig
 
+pytestmark = pytest.mark.usefixtures("fixture_evaluator_locks")
+
 RESOURCES = Path(__file__).parent / "resources"
 PROBLEM_NAME = "inventory_cli_debug_problem"
 TEMPLATE = (
@@ -183,6 +185,7 @@ def _patch_agent(monkeypatch: pytest.MonkeyPatch, agent: Agent) -> None:
     )
 
 
+@pytest.mark.boundary
 def test_seeded_run_starts_at_start_checkpoint_from_seed_snapshot(
     tmp_path: Path,
     env_spec: LocalEnvironmentSpec,
@@ -203,7 +206,9 @@ def test_seeded_run_starts_at_start_checkpoint_from_seed_snapshot(
 
     # Seed (checkpoint_2) is a normal checkpoint directory, evaluated.
     seed_dir = output_path / "checkpoint_2"
-    assert (seed_dir / "snapshot" / "seed_marker.txt").read_text() == "from-seed"
+    assert (
+        seed_dir / "snapshot" / "seed_marker.txt"
+    ).read_text() == "from-seed"
     assert (seed_dir / "evaluation.json").is_file()
     assert (seed_dir / "quality_analysis").is_dir()
     seed_result = json.loads((seed_dir / "inference_result.json").read_text())
@@ -231,6 +236,7 @@ def test_seeded_run_starts_at_start_checkpoint_from_seed_snapshot(
     assert result["summary"]["total_cost"] == pytest.approx(1.0)
 
 
+@pytest.mark.boundary
 def test_resume_of_seeded_run_does_not_reseed_or_rerun(
     tmp_path: Path,
     env_spec: LocalEnvironmentSpec,
@@ -261,7 +267,9 @@ def test_resume_of_seeded_run_does_not_reseed_or_rerun(
 
     assert second_agent.tasks == []
     assert resumed["summary"]["state"] == "completed"
-    assert (output_path / "checkpoint_2" / "snapshot" / "seed_marker.txt").exists()
+    assert (
+        output_path / "checkpoint_2" / "snapshot" / "seed_marker.txt"
+    ).exists()
 
 
 def test_seed_failing_its_own_checkpoint_does_not_fail_the_run(
@@ -353,6 +361,7 @@ def test_build_seed_rejects_missing_snapshot(
         continuation.build_seed(problem, tmp_path / "nope", "checkpoint_2")
 
 
+@pytest.mark.boundary
 def test_create_problem_reports_treat_absent_leading_checkpoints_as_absent(
     tmp_path: Path,
     env_spec: LocalEnvironmentSpec,
@@ -376,7 +385,10 @@ def test_create_problem_reports_treat_absent_leading_checkpoints_as_absent(
     )
 
     assert errors == []
-    assert [r["checkpoint"] for r in reports] == ["checkpoint_2", "checkpoint_3"]
+    assert [r["checkpoint"] for r in reports] == [
+        "checkpoint_2",
+        "checkpoint_3",
+    ]
     assert reports[0]["is_first"] is True
     assert reports[0]["state"] == CheckpointState.SEED
     ledger = [
@@ -390,4 +402,3 @@ def test_create_problem_reports_treat_absent_leading_checkpoints_as_absent(
     ]
     assert None not in ledger
     assert sum(ledger) == 12
-

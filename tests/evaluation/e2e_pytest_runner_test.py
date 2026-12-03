@@ -3,23 +3,19 @@
 These tests verify the full evaluation pipeline using a simple fixture problem
 (word_stats) with multiple checkpoints and static assets.
 
-These tests require Docker to be running. They will be skipped if Docker is
-unavailable.
+These tests require Docker to be running.
 """
 
 import shutil
 from pathlib import Path
 
 import pytest
-from docker.errors import DockerException
-from requests.exceptions import RequestException
 
 from slop_code.common.constants import EVALUATOR_ENVIRONMENTS_DIR
 from slop_code.evaluation.collection import collect_checkpoint_tc
 from slop_code.evaluation.config import ProblemConfig
 from slop_code.evaluation.pytest_runner import run_checkpoint_pytest
 from slop_code.evaluation.report import GroupType
-from slop_code.execution.docker_runtime import docker_client
 
 # Path to fixtures
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "word_stats"
@@ -28,21 +24,10 @@ SUBMISSION_DIR = FIXTURES_DIR / "submission"
 LOCKS_DIR = Path(__file__).parents[1] / "evaluator_locks" / "word_stats"
 
 
-def docker_available() -> bool:
-    """Check if Docker is available and running."""
-    try:
-        client = docker_client()
-        client.ping()
-        return True
-    except (DockerException, RequestException):
-        return False
-
-
-# Skip all tests in this module if Docker is not available
-pytestmark = pytest.mark.skipif(
-    not docker_available(),
-    reason="Docker is not available or not running",
-)
+pytestmark = [
+    pytest.mark.live,
+    pytest.mark.usefixtures("skip_if_no_docker", "fixture_evaluator_locks"),
+]
 
 
 @pytest.fixture

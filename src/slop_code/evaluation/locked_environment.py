@@ -59,7 +59,9 @@ def _read_required(path: Path) -> bytes:
 
 def evaluator_lock_dir(problem_name: str) -> Path:
     """Return the harness lock directory for an exact problem name."""
-    return EVALUATOR_LOCKS_ROOT / problem_name
+    configured_root = os.environ.get("SCBENCH_EVALUATOR_LOCKS_ROOT")
+    root = Path(configured_root) if configured_root else EVALUATOR_LOCKS_ROOT
+    return root / problem_name
 
 
 def _project_inputs(

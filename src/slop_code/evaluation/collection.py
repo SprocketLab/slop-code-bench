@@ -17,6 +17,7 @@ from slop_code.evaluation.config import CheckpointConfig
 from slop_code.evaluation.config import ProblemConfig
 from slop_code.evaluation.config import classify_test_group
 from slop_code.evaluation.locked_environment import LockedEnvironmentError
+from slop_code.evaluation.locked_environment import LockedEvaluatorEnvironment
 from slop_code.evaluation.locked_environment import (
     ensure_locked_evaluator_environment,
 )
@@ -149,20 +150,21 @@ markers =
     (workspace_path / "pytest.ini").write_text(content)
 
 
-def _locked_evaluator_python(
+def _locked_evaluator(
     session: Session,
     evaluator_environment_parent: Path,
     problem: ProblemConfig,
-) -> Path:
-    """Build the evaluator in the session's execution environment."""
+) -> tuple[Path, LockedEvaluatorEnvironment]:
+    """Build the evaluator and return its interpreter path in the session."""
     parent = evaluator_environment_parent.resolve()
     if session.spec.type != "docker":
-        return ensure_locked_evaluator_environment(
+        environment = ensure_locked_evaluator_environment(
             parent,
             problem,
             Path(coverage_plugin.__file__).read_bytes(),
             Path(sys.executable).resolve().read_bytes(),
-        ).python
+        )
+        return environment.python, environment
 
     container_parent = (
         Path(getattr(session.spec, "docker").workdir) / EVALUATOR_CACHE_DIRNAME
@@ -175,6 +177,9 @@ def _locked_evaluator_python(
         relative_target = target.relative_to(parent)
         command = (
             f"cd {shlex.quote(str(Path(EVALUATOR_CACHE_DIRNAME) / relative_target))}"
+            # The host checks this interpreter before using it in Docker.
+            # A symlink to a container-only path is broken on the host.
+            " && python -m venv --copies --without-pip .venv"
             " && UV_PROJECT_ENVIRONMENT=.venv uv sync --frozen --no-install-project"
         )
         runtime = session.exec(command=command, mounts=mounts)
@@ -200,16 +205,14 @@ def _locked_evaluator_python(
         parent,
         problem,
         Path(coverage_plugin.__file__).read_bytes(),
-        identity.stdout.encode(),
+        # Give copied interpreters a separate cache identity from symlinked
+        # environments, while keeping the executable hash on the last line.
+        b"venv=copy\n" + identity.stdout.encode(),
         sync_environment=run_in_session,
     )
-    return (
-        container_parent
-        / environment.root.relative_to(parent)
-        / ".venv"
-        / "bin"
-        / "python"
-    )
+    return container_parent / environment.python.relative_to(
+        parent
+    ), environment
 
 
 def _locked_evaluator_mounts(
@@ -353,7 +356,7 @@ def collect_checkpoint_tc(
             **env_spec.get_full_env(checkpoint.env),
             **asset_env_vars,
         }
-        evaluator_python = _locked_evaluator_python(
+        evaluator_python, _ = _locked_evaluator(
             session, evaluator_environment_parent, problem
         )
 

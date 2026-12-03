@@ -156,10 +156,10 @@ def get_checkpoint_metrics(
     }
 
     # Add rubric density metric if applicable
-    if "rubric_total_flags" in metrics and metrics.get("loc", 0) > 0:
-        metrics["rubric_per_loc"] = (
-            metrics["rubric_total_flags"] / metrics["loc"]
-        )
+    loc = metrics.get("loc") or 0
+    rubric_flags = metrics.get("rubric_total_flags")
+    if rubric_flags is not None and loc > 0:
+        metrics["rubric_per_loc"] = rubric_flags / loc
 
     metrics.update(_get_scb_check_metrics(checkpoint_dir))
 

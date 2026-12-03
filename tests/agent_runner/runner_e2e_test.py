@@ -21,6 +21,11 @@ from slop_code.execution.models import CommandConfig
 from slop_code.execution.models import EnvironmentConfig
 from slop_code.execution.models import SetupConfig
 
+pytestmark = [
+    pytest.mark.boundary,
+    pytest.mark.usefixtures("fixture_evaluator_locks"),
+]
+
 
 class DummyAgent(Agent):
     def __init__(

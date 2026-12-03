@@ -1327,6 +1327,7 @@ class TestGetAssignmentName:
 # =============================================================================
 
 
+@pytest.mark.boundary
 class TestRadonComplexityComparison:
     """Tests comparing get_symbols output against radon's complexity."""
 

@@ -85,7 +85,8 @@ def workspace_dir(tmp_path: Path):
     cleanup_as_root(workspace)
 
 
-@pytest.mark.integration
+@pytest.mark.live
+@pytest.mark.usefixtures("skip_if_no_docker")
 class TestResumeCommandsIntegration:
     """Integration tests for resume commands in Docker."""
 

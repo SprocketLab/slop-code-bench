@@ -142,6 +142,7 @@ class TestLocalStreamingRuntimeSpawn:
                 working_dir=tmp_path,
             )
 
+    @pytest.mark.boundary
     def test_spawn_runs_setup_commands(self, tmp_path: Path) -> None:
         """Spawn runs setup commands during creation."""
         marker_file = tmp_path / "setup_ran"
@@ -184,6 +185,7 @@ class TestLocalStreamingRuntimeSpawn:
         assert not marker_file.exists()
 
 
+@pytest.mark.boundary
 class TestLocalStreamingRuntimeStream:
     """Tests for LocalStreamingRuntime.stream()."""
 
@@ -418,6 +420,7 @@ class TestLocalStreamingRuntimePoll:
         )
         assert runtime.poll() is None
 
+    @pytest.mark.boundary
     def test_poll_returns_exit_code_after_completion(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -449,6 +452,7 @@ class TestLocalStreamingRuntimeKill:
         # Should not raise
         runtime.kill()
 
+    @pytest.mark.boundary
     def test_kill_terminates_running_process(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -507,6 +511,7 @@ class TestLocalStreamingRuntimeKill:
 class TestLocalStreamingRuntimeCleanup:
     """Tests for LocalStreamingRuntime.cleanup()."""
 
+    @pytest.mark.boundary
     def test_cleanup_is_idempotent(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -521,6 +526,7 @@ class TestLocalStreamingRuntimeCleanup:
         runtime.cleanup()
         runtime.cleanup()
 
+    @pytest.mark.boundary
     def test_cleanup_terminates_process_group(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -551,6 +557,7 @@ class TestLocalStreamingRuntimeCleanup:
             if proc.stderr is not None:
                 proc.stderr.close()
 
+    @pytest.mark.boundary
     def test_cleanup_terminates_descendant_after_parent_exits(
         self, local_spec: LocalEnvironmentSpec, tmp_path: Path
     ) -> None:
@@ -594,6 +601,7 @@ class TestLocalStreamingRuntimeProcess:
             _ = runtime.process
 
 
+@pytest.mark.boundary
 class TestLocalStreamingRuntimeIntegration:
     """Integration tests for LocalStreamingRuntime."""
 
@@ -809,6 +817,7 @@ class TestLocalStreamingRuntimeIntegration:
 class TestLocalStreamingRuntimeDemuxedStream:
     """Tests for _create_demuxed_stream method."""
 
+    @pytest.mark.boundary
     def test_demuxed_echo_cleanup_handles_denied_group_kill(
         self,
         local_spec: LocalEnvironmentSpec,

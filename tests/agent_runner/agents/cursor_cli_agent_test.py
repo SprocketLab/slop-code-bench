@@ -203,6 +203,7 @@ class TestCursorCliAgent:
             "fix bug",
         ]
 
+    @pytest.mark.boundary
     def test_shell_serialization_preserves_argument_boundaries(
         self,
         tmp_path: Path,

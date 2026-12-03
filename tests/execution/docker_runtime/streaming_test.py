@@ -17,9 +17,6 @@ from slop_code.execution.runtime import RuntimeResult
 from slop_code.execution.runtime import SolutionRuntimeError
 from slop_code.execution.shared import HANDLE_ENTRY_NAME
 
-from .conftest import docker_available
-from .conftest import test_image_available
-
 
 class TestDockerStreamingRuntimeInit:
     """Tests for DockerStreamingRuntime initialization."""
@@ -495,8 +492,8 @@ class TestDockerStreamingRuntimeCleanup:
 
 
 # Integration tests - require real Docker
-@docker_available
-@test_image_available
+@pytest.mark.live
+@pytest.mark.usefixtures("skip_if_no_docker")
 class TestDockerStreamingRuntimeIntegration:
     """Integration tests for DockerStreamingRuntime (require Docker)."""
 
@@ -508,7 +505,7 @@ class TestDockerStreamingRuntimeIntegration:
             name="python3.12",
             commands=CommandConfig(command="python"),
             docker=DockerConfig(
-                image="slop-code:python3.12",
+                image="python:3.12-slim",
                 workdir="/workspace",
             ),
         )

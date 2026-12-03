@@ -12,7 +12,9 @@ should point to `AGENTS.md`.
 ## Build, Test, and Development Commands
 
 ```bash
-uv sync
+bash scripts/gate.sh --prepare-only
+bash scripts/install-hooks.sh
+CI_GATE_OFFLINE=1 UV_OFFLINE=1 bash scripts/gate.sh --tier ci --skip-audit
 uv run slop-code --help
 uv run slop-code run ...
 uv run slop-code eval experiments/<run-dir>
@@ -22,6 +24,10 @@ uv run pytest -q
 uv run pytest tests/path/to/test_file.py
 uv run ruff check --fix .
 ```
+
+Use [code-structure](.agents/skills/code-structure/SKILL.md) for module
+placement and import contracts and [test-guidance](.agents/skills/test-guidance/SKILL.md)
+for test tiers and fixtures.
 
 ## Experiment Snapshot Integrity
 

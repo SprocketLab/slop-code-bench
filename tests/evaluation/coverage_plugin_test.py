@@ -10,11 +10,19 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import coverage
 import pytest
 
 from slop_code.evaluation.coverage_plugin import LEDGER_RELATIVE_PATH
 from slop_code.evaluation.coverage_plugin import CoverageAuditPlugin
 from slop_code.evaluation.coverage_plugin import canonical_ledger_bytes
+
+
+@pytest.fixture(autouse=True)
+def isolate_benchmark_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The harness gate measures this pytest process. The plugin normally sees
+    # a different coverage instance in the evaluator process.
+    monkeypatch.setattr(coverage.Coverage, "current", lambda: None)
 
 
 def test_canonical_ledger_bytes_are_sorted_and_compact() -> None:
@@ -157,7 +165,10 @@ def test_popen_propagates_locked_coverage_context(
     }
 
 
-def test_subprocess_startup_still_runs_test_sitecustomize(tmp_path: Path) -> None:
+@pytest.mark.boundary
+def test_subprocess_startup_still_runs_test_sitecustomize(
+    tmp_path: Path,
+) -> None:
     plugin = CoverageAuditPlugin(tmp_path / "root")
     plugin._prepare_subprocess_coverage()
     test_site = tmp_path / "test-site"

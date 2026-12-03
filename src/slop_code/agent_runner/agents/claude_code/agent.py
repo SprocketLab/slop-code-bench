@@ -600,7 +600,7 @@ class ClaudeCodeAgent(Agent):
             env=env_overrides,
             timeout=(float(self.timeout) if self.timeout is not None else None),
         )
-        added_msg_ids: set[str] = set()
+        added_msg_ids: set[str | None] = set()
         final_result = None
         for step in gen:
             if not isinstance(step, tuple):

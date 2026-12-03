@@ -82,7 +82,7 @@ def test_load_problem_config_or_exit_validation_error(mock_from_yaml):
 
 
 @patch("slop_code.execution.docker_runtime.build_base_image")
-@patch("docker.from_env")
+@patch("slop_code.execution.docker_runtime.docker_client")
 def test_ensure_docker_ready_docker_env(mock_docker_client, mock_build):
     """Test ensure_docker_ready with Docker environment."""
     env = MagicMock(spec=docker_runtime.DockerEnvironmentSpec)

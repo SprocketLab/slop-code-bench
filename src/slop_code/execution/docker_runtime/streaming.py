@@ -410,6 +410,10 @@ class DockerStreamingRuntime(StreamingRuntime):
 
         stdout_thread.join(timeout=0.1)
         stderr_thread.join(timeout=0.1)
+        # Pipe EOF can precede the docker CLI's exit status. Waiting in the
+        # pump keeps that race out of the finished event and leaves the main
+        # stream timeout in control.
+        proc.wait()
 
     def _stop_active_exec_process(self) -> None:
         """Stop the active docker exec process if running."""

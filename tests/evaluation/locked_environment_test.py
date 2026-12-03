@@ -63,9 +63,7 @@ def _problem(
 @pytest.fixture(autouse=True)
 def harness_locks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     root = tmp_path / "locks"
-    monkeypatch.setattr(
-        "slop_code.evaluation.locked_environment.EVALUATOR_LOCKS_ROOT", root
-    )
+    monkeypatch.setenv("SCBENCH_EVALUATOR_LOCKS_ROOT", str(root))
     return root
 
 

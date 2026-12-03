@@ -16,9 +16,6 @@ from slop_code.execution.models import SetupConfig
 from slop_code.execution.runtime import RuntimeResult
 from slop_code.execution.shared import HANDLE_ENTRY_NAME
 
-from .conftest import docker_available
-from .conftest import test_image_available
-
 
 class TestDockerExecRuntimeInit:
     """Tests for DockerExecRuntime initialization."""
@@ -558,8 +555,8 @@ class TestDockerExecRuntimeStdinLifecycle:
 
 
 # Integration tests - require real Docker
-@docker_available
-@test_image_available
+@pytest.mark.live
+@pytest.mark.usefixtures("skip_if_no_docker")
 class TestDockerExecRuntimeIntegration:
     """Integration tests for DockerExecRuntime (require Docker)."""
 
@@ -571,7 +568,7 @@ class TestDockerExecRuntimeIntegration:
             name="python3.12",
             commands=CommandConfig(command="python"),
             docker=DockerConfig(
-                image="slop-code:python3.12",
+                image="python:3.12-slim",
                 workdir="/workspace",
             ),
         )
@@ -723,7 +720,7 @@ class TestDockerExecRuntimeIntegration:
                 commands=["echo setup_output"],
             ),
             docker=DockerConfig(
-                image="slop-code:python3.12",
+                image="python:3.12-slim",
                 workdir="/workspace",
             ),
         )

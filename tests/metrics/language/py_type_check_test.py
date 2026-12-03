@@ -7,6 +7,8 @@ from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
 
+import pytest
+
 from slop_code.metrics.languages.python.type_check import (
     calculate_type_check_metrics,
 )
@@ -15,6 +17,7 @@ from slop_code.metrics.languages.python.type_check import (
 class TestCalculateTypeCheckMetrics:
     """Tests for calculate_type_check_metrics."""
 
+    @pytest.mark.boundary
     def test_clean_file(self, tmp_path):
         """File with no type errors returns zero metrics."""
         source = tmp_path / "clean.py"
@@ -30,6 +33,7 @@ class TestCalculateTypeCheckMetrics:
         assert metrics.errors == 0
         assert metrics.warnings == 0
 
+    @pytest.mark.boundary
     def test_file_with_type_error(self, tmp_path):
         """File with a type error reports it."""
         source = tmp_path / "bad.py"
@@ -158,6 +162,7 @@ class TestCalculateTypeCheckMetrics:
         assert metrics.available is False
         assert metrics.unavailable_reason == "checker_operational_failure"
 
+    @pytest.mark.boundary
     def test_empty_file(self, tmp_path):
         """Empty file returns zero metrics."""
         source = tmp_path / "empty.py"

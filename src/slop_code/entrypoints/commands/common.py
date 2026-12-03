@@ -177,7 +177,6 @@ def ensure_docker_ready(
 ) -> None:
     """Ensure docker base image is built if environment is docker-based."""
     if isinstance(environment, docker_runtime.DockerEnvironmentSpec):
-
         _ = docker_runtime.build_base_image(
             client=docker_runtime.docker_client(),
             environment_spec=environment,
