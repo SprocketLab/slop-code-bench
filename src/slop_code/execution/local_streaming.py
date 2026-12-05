@@ -6,9 +6,11 @@ streaming output, suitable for agent development and testing.
 
 from __future__ import annotations
 
+import contextlib
 import selectors
 import shlex
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
@@ -100,6 +102,7 @@ class LocalStreamingRuntime(StreamingRuntime):
         self,
         command: str,
         env: dict[str, str],
+        stdin: str | None = None,
     ) -> subprocess.Popen:
         """Start a subprocess for the given command.
 
@@ -123,18 +126,27 @@ class LocalStreamingRuntime(StreamingRuntime):
 
         cmd_args = shlex.split(command)
 
-        self._proc = subprocess.Popen(  # noqa: S603
-            cmd_args,
-            env=self.spec.get_full_env(env),
-            stdin=None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=self.cwd,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=0,
-        )
+        # A file avoids blocking on a full stdin pipe before output is read.
+        with (
+            tempfile.TemporaryFile()
+            if stdin is not None
+            else contextlib.nullcontext()
+        ) as f:
+            if f is not None:
+                f.write(stdin.encode("utf-8"))
+                f.seek(0)
+            self._proc = subprocess.Popen(  # noqa: S603
+                cmd_args,
+                env=self.spec.get_full_env(env),
+                stdin=f,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=self.cwd,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=0,
+            )
         return self._proc
 
     def _create_demuxed_stream(
@@ -176,6 +188,8 @@ class LocalStreamingRuntime(StreamingRuntime):
         command: str,
         env: dict[str, str],
         timeout: float | None,
+        *,
+        stdin: str | None = None,
     ) -> Iterator[RuntimeEvent]:
         """Stream execution of a command.
 
@@ -183,11 +197,12 @@ class LocalStreamingRuntime(StreamingRuntime):
             command: Command to execute
             env: Environment variables
             timeout: Optional timeout in seconds
+            stdin: Optional UTF-8 input for the command
 
         Yields:
             RuntimeEvent objects for stdout, stderr, and completion
         """
-        proc = self._start_process(command, env)
+        proc = self._start_process(command, env, stdin)
 
         logger.debug(
             "Streaming from local process",

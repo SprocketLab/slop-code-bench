@@ -280,7 +280,11 @@ class TestClaudeCodeAgent:
         agent._save_claude_traces(output_dir)  # noqa: SLF001
 
         assert (
-            output_dir / "workspace" / "projects" / "-workspace" / "readable.jsonl"
+            output_dir
+            / "workspace"
+            / "projects"
+            / "-workspace"
+            / "readable.jsonl"
         ).exists()
         assert not (
             output_dir
@@ -2165,12 +2169,27 @@ def _system_line(session_id: str) -> str:
     )
 
 
+def _result_line() -> str:
+    return json.dumps(
+        {
+            "type": "result",
+            "is_error": False,
+            "usage": {},
+            "total_cost_usd": 0,
+        }
+    )
+
+
 def _finished(
-    lines: list[str], stderr: str, *, timed_out: bool = False
+    lines: list[str],
+    stderr: str,
+    *,
+    timed_out: bool = False,
+    exit_code: int = 0,
 ) -> RuntimeResult:
     """The result of a process that logged these entries to stdout and exited."""
     return RuntimeResult(
-        exit_code=0,
+        exit_code=exit_code,
         stdout="\n".join(lines) + "\n",
         stderr=stderr,
         setup_stdout="",
@@ -2240,7 +2259,7 @@ class TestStreamTranscriptArtifacts:
     def test_crashed_checkpoint_saves_its_own_partial_stream(
         self, tmp_path, monkeypatch, agent
     ):
-        first = [_system_line("checkpoint-1")]
+        first = [_system_line("checkpoint-1"), _result_line()]
         second = [_system_line("checkpoint-2")]
         self.play_streams(
             monkeypatch,
@@ -2265,7 +2284,7 @@ class TestStreamTranscriptArtifacts:
         self, tmp_path, monkeypatch, agent
     ):
         first = [_system_line("attempt-1")]
-        second = [_system_line("attempt-2")]
+        second = [_system_line("attempt-2"), _result_line()]
         self.play_streams(
             monkeypatch,
             (first, _finished(first, "attempt 1 stderr\n", timed_out=True)),
@@ -2280,3 +2299,59 @@ class TestStreamTranscriptArtifacts:
         stderr = (saved / "stderr.log").read_text().splitlines()
         assert stdout == first + second
         assert stderr == ["attempt 1 stderr", "attempt 2 stderr"]
+
+    def test_prompt_and_retry_are_sent_only_on_stdin(self, monkeypatch, agent):
+        calls = []
+
+        def fake_stream_cli_command(*, parser, command, stdin, **kwargs):
+            calls.append((command, stdin, kwargs["env"]))
+            yield parser(_result_line())
+            yield _finished([], "")
+
+        monkeypatch.setattr(
+            "slop_code.agent_runner.agents.claude_code.agent.stream_cli_command",
+            fake_stream_cli_command,
+        )
+        prompt = "execution_server.py\n'quoted' ☃\n"
+        agent.run(prompt)
+        agent.retry()
+        assert calls[0][1] == prompt
+        assert calls[1][1] == "Continue from where you left off."
+        assert "--continue" in calls[1][0]
+        for command, stdin, env in calls:
+            assert stdin not in command
+            assert stdin not in env.values()
+
+    @pytest.mark.parametrize("method", ["run", "retry"])
+    @pytest.mark.parametrize(
+        ("lines", "exit_code", "message"),
+        [
+            ([], 143, "exited with code 143"),
+            ([], -15, "exited with code -15"),
+            ([], 0, "without a result event"),
+            ([_result_line()], 143, "exited with code 143"),
+        ],
+    )
+    def test_incomplete_or_failed_process_raises(
+        self, monkeypatch, agent, method, lines, exit_code, message
+    ):
+        self.play_streams(
+            monkeypatch, (lines, _finished(lines, "", exit_code=exit_code))
+        )
+        with pytest.raises(AgentError, match=message):
+            if method == "run":
+                agent.run("task")
+            else:
+                agent.retry()
+
+    def test_interrupted_run_retries_and_reports_failure(
+        self, monkeypatch, agent
+    ):
+        lines = [_system_line("interrupted")]
+        self.play_streams(
+            monkeypatch,
+            *((lines, _finished(lines, "", exit_code=143)),) * 3,
+        )
+        result = agent.run_checkpoint("execution_server.py")
+        assert result.had_error
+        assert "143" in result.error_message

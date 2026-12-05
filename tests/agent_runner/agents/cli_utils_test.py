@@ -61,3 +61,19 @@ def test_stream_cli_command_buffers_split_output() -> None:
     assert isinstance(result, RuntimeResult)
     assert result.stdout == '{"step": 1}\ntrailing'
     assert result.stderr == '{"err": true}\n'
+
+
+def test_stream_cli_command_can_require_runtime_completion() -> None:
+    runtime = cast(
+        "StreamingRuntime",
+        FakeRuntime([RuntimeEvent(kind="stdout", text="result\n")]),
+    )
+    items = list(
+        stream_cli_command(
+            runtime=runtime,
+            command="agent",
+            parser=_parse_line,
+            require_finished=True,
+        )
+    )
+    assert items == [(None, None, {"line": "result"}), None]

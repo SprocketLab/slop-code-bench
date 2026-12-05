@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -308,11 +309,15 @@ class DockerStreamingRuntime(StreamingRuntime):
         self,
         command: str,
         env: dict[str, str],
+        *,
+        has_stdin: bool = False,
     ) -> list[str]:
         """Build docker exec command arguments."""
         container = self._ensure_container_running()
         exec_env = self.spec.get_full_env(self._merge_env(env))
         args: list[str] = [self.spec.docker.binary, "exec"]
+        if has_stdin:
+            args.append("-i")
         args.extend(["--workdir", self._container_workdir()])
         if self.user:
             args.extend(["--user", self.user])
@@ -337,22 +342,35 @@ class DockerStreamingRuntime(StreamingRuntime):
         self,
         command: str,
         env: dict[str, str],
+        stdin: str | None = None,
     ) -> subprocess.Popen[bytes]:
         """Start a docker exec process."""
         prepared_command = self._prepare_command(command)
-        exec_args = self._build_exec_command(prepared_command, env)
+        exec_args = self._build_exec_command(
+            prepared_command, env, has_stdin=stdin is not None
+        )
         logger.debug(
             "Launching docker exec process",
             command=prepared_command[:200],
             verbose=True,
         )
         try:
-            proc = subprocess.Popen(  # noqa: S603 - command is constructed by this Docker runtime.
-                exec_args,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                stdin=None,
-            )
+            # A file avoids blocking on a full stdin pipe while stdout is
+            # waiting to be consumed, even for very large prompts.
+            with (
+                tempfile.TemporaryFile()
+                if stdin is not None
+                else contextlib.nullcontext()
+            ) as input_file:
+                if input_file is not None:
+                    input_file.write(stdin.encode("utf-8"))
+                    input_file.seek(0)
+                proc = subprocess.Popen(  # noqa: S603
+                    exec_args,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    stdin=input_file,
+                )
         except OSError as exc:
             raise SolutionRuntimeError("Failed to launch docker exec") from exc
         self._active_exec_process = proc
@@ -445,6 +463,8 @@ class DockerStreamingRuntime(StreamingRuntime):
         command: str,
         env: dict[str, str],
         timeout: float | None,
+        *,
+        stdin: str | None = None,
     ) -> Iterator[RuntimeEvent]:
         """Stream execution of a command in the container.
 
@@ -452,11 +472,12 @@ class DockerStreamingRuntime(StreamingRuntime):
             command: Command to execute
             env: Environment variables
             timeout: Optional timeout in seconds
+            stdin: Optional UTF-8 input for the command
 
         Yields:
             RuntimeEvent objects for stdout, stderr, and completion
         """
-        proc = self._start_exec_process(command, env)
+        proc = self._start_exec_process(command, env, stdin)
         stream = self._iter_exec_output(proc)
 
         logger.debug(

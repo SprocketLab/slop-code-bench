@@ -29,7 +29,7 @@ class StreamingRuntime(ABC):
     Key characteristics:
     - Persistent container/process across multiple stream() calls
     - Real-time output streaming via RuntimeEvent iterator
-    - No stdin support (use ExecRuntime for stdin)
+    - Optional finite stdin input
     """
 
     @abstractmethod
@@ -38,6 +38,8 @@ class StreamingRuntime(ABC):
         command: str,
         env: dict[str, str],
         timeout: float | None,
+        *,
+        stdin: str | None = None,
     ) -> Iterator[RuntimeEvent]:
         """Stream execution of a command.
 
@@ -45,6 +47,7 @@ class StreamingRuntime(ABC):
             command: Command to execute
             env: Environment variables
             timeout: Optional timeout in seconds
+            stdin: Optional UTF-8 input, closed after delivery
 
         Yields:
             RuntimeEvent objects for stdout, stderr, and completion

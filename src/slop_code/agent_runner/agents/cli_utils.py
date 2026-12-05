@@ -63,6 +63,8 @@ def stream_cli_command(
     timeout: float | None = None,
     *,
     parse_stderr: bool = False,
+    stdin: str | None = None,
+    require_finished: bool = False,
 ) -> Generator[
     ParsedCliLine | RuntimeResult | None,
     None,
@@ -77,6 +79,8 @@ def stream_cli_command(
         env: Environment variables for the command
         timeout: Optional timeout in seconds
         parse_stderr: If True, also parse stderr lines through the parser
+        stdin: Optional input for the command
+        require_finished: Return None if the runtime has no completion event
     """
     env = dict(env or {})
     stdout_buffer_parts: list[str] = []
@@ -86,7 +90,10 @@ def stream_cli_command(
     start = time.monotonic()
     result: RuntimeResult | None = None
 
-    for event in runtime.stream(command=command, env=env, timeout=timeout):
+    stream_kwargs = {"stdin": stdin} if stdin is not None else {}
+    for event in runtime.stream(
+        command=command, env=env, timeout=timeout, **stream_kwargs
+    ):
         if event.kind == "stdout":
             chunk = event.text or ""
             stdout_parts.append(chunk)
@@ -118,7 +125,7 @@ def stream_cli_command(
             flush=True,
         )
 
-    if result is None:
+    if result is None and not require_finished:
         result = RuntimeResult(
             exit_code=0,
             stdout="".join(stdout_parts),
