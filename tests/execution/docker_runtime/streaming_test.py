@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shlex
 import threading
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -247,6 +249,38 @@ class TestDockerStreamingRuntimeEnsureContainerRunning:
 
 class TestDockerStreamingRuntimeBuildExecCommand:
     """Tests for _build_exec_command method."""
+
+    def test_stdin_is_not_part_of_docker_exec_arguments(
+        self, docker_spec, tmp_path, mock_docker_client_with_container
+    ):
+        with patch(
+            "slop_code.execution.docker_runtime.streaming.docker.from_env",
+            return_value=mock_docker_client_with_container,
+        ):
+            runtime = DockerStreamingRuntime(
+                spec=docker_spec,
+                working_dir=tmp_path,
+                static_assets={},
+                is_evaluation=False,
+                ports={},
+                mounts={},
+                env_vars={},
+                setup_command=None,
+                disable_setup=True,
+            )
+            payload = "execution_server.py\n☃\n"
+            with patch(
+                "slop_code.execution.docker_runtime.streaming.subprocess.Popen"
+            ) as popen:
+
+                def capture(args, **kwargs):
+                    assert "-i" in args
+                    assert all(payload not in arg for arg in args)
+                    assert kwargs["stdin"].read() == payload.encode()
+                    return MagicMock()
+
+                popen.side_effect = capture
+                runtime._start_exec_process("cat", {}, payload)
 
     def test_exec_command_log_hides_secret_env_values(
         self,
@@ -685,6 +719,72 @@ class TestDockerStreamingRuntimeIntegration:
                 e.text for e in events if e.kind == "stdout" and e.text
             )
             assert "test_file" in stdout_text
+        finally:
+            runtime.cleanup()
+
+    def test_stream_stdin_round_trip(
+        self, integration_spec: DockerEnvironmentSpec, tmp_path: Path
+    ) -> None:
+        runtime = DockerStreamingRuntime.spawn(
+            environment=integration_spec,
+            working_dir=tmp_path,
+            disable_setup=True,
+        )
+        payload = "execution_server.py\n'quotes' ☃\n" + "x" * 300_000
+        try:
+            events = list(
+                runtime.stream("cat", env={}, timeout=30, stdin=payload)
+            )
+            assert events[-1].result.exit_code == 0
+            assert events[-1].result.stdout == payload
+        finally:
+            runtime.cleanup()
+
+    def test_prompt_pattern_does_not_match_agent_processes(
+        self, integration_spec: DockerEnvironmentSpec, tmp_path: Path
+    ) -> None:
+        # Simulate a server cleanup matching process command lines, as in #46.
+        script = """
+import json, os, signal, subprocess, sys, time
+pattern = sys.stdin.read().splitlines()[0].encode()
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(30)", pattern.decode()]
+)
+time.sleep(0.1)
+matches = []
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
+        continue
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            cmdline = f.read()
+    except OSError:
+        continue
+    if pattern in cmdline:
+        matches.append(int(pid))
+        os.kill(int(pid), signal.SIGTERM)
+child.wait(timeout=5)
+print(json.dumps({"matches": matches, "child": child.pid}))
+"""
+        runtime = DockerStreamingRuntime.spawn(
+            environment=integration_spec,
+            working_dir=tmp_path,
+            disable_setup=True,
+        )
+        try:
+            command = f"trap 'true' EXIT; python3 -c {shlex.quote(script)}"
+            events = list(
+                runtime.stream(
+                    command,
+                    env={},
+                    timeout=30,
+                    stdin="execution_server.py\nproblem specification",
+                )
+            )
+            result = events[-1].result
+            assert result.exit_code == 0
+            output = json.loads(result.stdout)
+            assert output["matches"] == [output["child"]]
         finally:
             runtime.cleanup()
 

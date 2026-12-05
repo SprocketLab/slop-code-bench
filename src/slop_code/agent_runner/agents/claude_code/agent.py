@@ -54,9 +54,7 @@ _THINKING_TOKEN_MAP: dict[str, int] = {
     "high": 31999,
     "xhigh": 31999,
 }
-_EFFORT_LEVELS: frozenset[str] = frozenset(
-    {"low", "medium", "high", "xhigh"}
-)
+_EFFORT_LEVELS: frozenset[str] = frozenset({"low", "medium", "high", "xhigh"})
 _CLAUDE_HOME_CONTAINER_PATH = f"{HOME_PATH}/.claude"
 _PERMISSION_FIX_TIMEOUT = 60.0
 
@@ -619,6 +617,7 @@ class ClaudeCodeAgent(Agent):
         self,
         command: collections.abc.Sequence[str] | str,
         env_overrides: dict[str, str],
+        stdin: str | None = None,
     ) -> RuntimeResult | None:
         if not isinstance(command, str):
             # I dont trust shlex join tbh
@@ -630,6 +629,8 @@ class ClaudeCodeAgent(Agent):
             parser=self._recorded_parse,
             env=env_overrides,
             timeout=(float(self.timeout) if self.timeout is not None else None),
+            stdin=stdin,
+            require_finished=True,
         )
         added_msg_ids: set[str] = set()
         final_result = None
@@ -770,6 +771,8 @@ class ClaudeCodeAgent(Agent):
         self._last_command = None
         self._stream_lines = []
         self._stderr_lines = []
+        self._had_error = False
+        self._got_successful_result = False
 
         log_kwargs: dict[str, tp.Any] = {
             "workspace": str(self.workspace),
@@ -792,10 +795,10 @@ class ClaudeCodeAgent(Agent):
             environment_type=self.spec.type if self.spec else None,
         )
 
-        result = self._run(command, env_overrides)
+        result = self._run(command, env_overrides, stdin=task)
 
         if result is None:
-            message = "Claude Code process failed to start"
+            message = "Claude Code process did not report completion"
             self.log.error(
                 "agent.claude_code.start_failed",
                 error_message=message,
@@ -840,6 +843,7 @@ class ClaudeCodeAgent(Agent):
                 agent_message=self.steps[-1] if self.steps else None,
             )
             raise AgentError(message)
+        self._check_completed(result)
 
     def retry(self) -> None:
         self.log.debug(
@@ -863,10 +867,10 @@ class ClaudeCodeAgent(Agent):
             RETRY_PROMPT,
             resume=True,
         )
-        result = self._run(command, env_overrides)
+        result = self._run(command, env_overrides, stdin=RETRY_PROMPT)
 
         if result is None:
-            message = "Claude Code retry process failed to start"
+            message = "Claude Code retry process did not report completion"
             self.log.error(
                 "agent.claude_code.retry.start_failed",
                 error_message=message,
@@ -895,6 +899,18 @@ class ClaudeCodeAgent(Agent):
                 agent_message=self.steps[-1] if self.steps else None,
             )
             raise AgentError(message)
+        self._check_completed(result)
+
+    def _check_completed(self, result: RuntimeResult) -> None:
+        """Reject interrupted processes and incomplete streaming responses."""
+        if result.exit_code != 0:
+            raise AgentError(
+                f"Claude Code process exited with code {result.exit_code}."
+            )
+        if not self._got_successful_result:
+            raise AgentError(
+                "Claude Code process ended without a result event."
+            )
 
     def _prepare_runtime_execution(
         self,
@@ -940,8 +956,7 @@ class ClaudeCodeAgent(Agent):
                 env_overrides["CLAUDE_CODE_EFFORT_LEVEL"] = self.thinking
 
         cli_args = self._build_cli_args(resume=resume)
-        cli_args.append(shlex.quote(task))
-        command_str = wrap_command_with_trace_cleanup(" ".join(cli_args))
+        command_str = wrap_command_with_trace_cleanup(shlex.join(cli_args))
         return command_str, env_overrides
 
     def _build_cli_args(

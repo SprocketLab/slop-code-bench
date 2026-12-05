@@ -16,6 +16,17 @@ from slop_code.execution.runtime import RuntimeResult
 from slop_code.execution.runtime import SolutionRuntimeError
 
 
+@pytest.mark.parametrize("payload", ["", "quotes ' ☃\n\n", "x" * 300_000])
+def test_stream_stdin_round_trip(local_spec, tmp_path, payload):
+    runtime = LocalStreamingRuntime(
+        environment=local_spec,
+        working_dir=tmp_path,
+    )
+    events = list(runtime.stream("cat", env={}, timeout=30, stdin=payload))
+    assert events[-1].result.exit_code == 0
+    assert events[-1].result.stdout == payload
+
+
 @pytest.fixture
 def local_spec() -> LocalEnvironmentSpec:
     """Create a LocalEnvironmentSpec for testing."""
