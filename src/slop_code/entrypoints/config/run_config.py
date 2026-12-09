@@ -10,7 +10,14 @@ from pydantic import ConfigDict
 from pydantic import Field
 from pydantic import model_validator
 
+from slop_code.common.workflow import WorkflowProvenance
 from slop_code.evaluation import PassPolicy
+
+# outputs/<model>/<YYMMDD>_<problem>_<agent config or MyTeam>_<prompt or workflow>_<thinking>_<run>_<user>
+DEFAULT_SAVE_TEMPLATE = (
+    "${model.name}/${now:%y%m%d}_${problem}_${agent.label}_${prompt}"
+    "_${thinking}_${run:}_${user:}"
+)
 
 ThinkingPresetType = Literal[
     "none", "disabled", "low", "medium", "high", "xhigh"
@@ -114,10 +121,11 @@ class RunConfig(BaseModel):
 
     # Output path configuration with interpolation support
     # Available variables: ${model.name}, ${model.provider}, ${agent.type},
-    # ${agent.version}, ${prompt}, ${thinking}, ${env.name}, ${now:FORMAT}
+    # ${agent.version}, ${agent.config}, ${agent.label}, ${prompt}, ${problem}, ${thinking},
+    # ${env.name}, ${now:FORMAT}, ${run:}, ${user:}
     # Note: ${agent.version} is cleanly omitted if the agent has no version
     save_dir: str = "outputs"
-    save_template: str = "${model.name}/${agent.type}-${agent.version}_${prompt}_${thinking}_${now:%Y%m%dT%H%M}"
+    save_template: str = DEFAULT_SAVE_TEMPLATE
 
     def get_thinking_preset(self) -> ThinkingPresetType | None:
         """Get the thinking preset value, handling both string and object forms."""
@@ -165,6 +173,7 @@ class ResolvedRunConfig(BaseModel):
     environment: dict[str, Any]
     prompt_path: Path
     prompt_content: str
+    workflow: WorkflowProvenance | None = None
     model: ModelConfig
     thinking: ThinkingPresetType | None
     thinking_max_tokens: int | None
