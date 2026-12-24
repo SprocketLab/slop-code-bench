@@ -7996,7 +7996,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
-    { name = "anthropic" },
     { name = "boto3" },
     { name = "botocore", extra = ["crt"] },
     { name = "click" },
@@ -8083,7 +8082,6 @@ openhands = [
 [package.metadata]
 requires-dist = [
     { name = "aiofiles", specifier = ">=25.1.0" },
-    { name = "anthropic", specifier = ">=0.72.0" },
     { name = "boto3", specifier = ">=1.42.9" },
     { name = "botocore", extras = ["crt"], specifier = ">=1.42.9" },
     { name = "click", specifier = ">=8.2.1" },
