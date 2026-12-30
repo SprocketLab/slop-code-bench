@@ -9,10 +9,15 @@ from __future__ import annotations
 import contextlib
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 import docker
+from docker.errors import APIError
+from docker.errors import DockerException
+from docker.errors import NotFound
 
+from slop_code.common import mask_sensitive_values
 from slop_code.execution.assets import ResolvedStaticAsset
 from slop_code.execution.docker_runtime.models import DockerEnvironmentSpec
 from slop_code.execution.models import EnvironmentSpec
@@ -89,6 +94,7 @@ class DockerExecRuntime(ExecRuntime):
         self._disable_setup = disable_setup
         self._network_mode = self.spec.effective_network_mode()
         self._process: subprocess.Popen[bytes] | None = None
+        self._container_name: str | None = None
 
     @property
     def user(self) -> str | None:
@@ -169,7 +175,11 @@ class DockerExecRuntime(ExecRuntime):
 
         return volumes
 
-    def _build_docker_run_command(self, env: dict[str, str]) -> list[str]:
+    def _build_docker_run_command(
+        self,
+        env: dict[str, str],
+        container_name: str | None = None,
+    ) -> list[str]:
         """Build docker run command for single-shot execution."""
         # Write entry script with setup commands + actual command
         if not self._disable_setup:
@@ -182,6 +192,8 @@ class DockerExecRuntime(ExecRuntime):
 
         full_env = self.spec.get_full_env(self._merge_env(env))
         args: list[str] = [self.spec.docker.binary, "run", "--rm"]
+        if container_name:
+            args.extend(["--name", container_name])
 
         # Add volumes
         for host_path, container_spec in self._build_volumes().items():
@@ -215,12 +227,36 @@ class DockerExecRuntime(ExecRuntime):
         # Add shell command
         args.extend(["/bin/sh", "-c", prepared_command])
 
+        masked_env = mask_sensitive_values(full_env)
+        masked_arg = {
+            f"{key}={value}": f"{key}={masked_env[key]}"
+            for key, value in full_env.items()
+            if masked_env[key] != value
+        }
         logger.debug(
             "Built docker run command",
-            args=args,
+            args=[masked_arg.get(arg, arg) for arg in args],
             verbose=True,
         )
         return args
+
+    def _remove_container(self, container_name: str) -> None:
+        """Force-remove a container by name if it still exists."""
+        client = self._client
+        if client is None:
+            return
+        try:
+            container = client.containers.get(container_name)
+            container.remove(force=True)
+        except NotFound:
+            return
+        except (DockerException, APIError) as exc:
+            logger.debug(
+                "Failed to force-remove container",
+                container_name=container_name,
+                error=str(exc),
+                verbose=True,
+            )
 
     def _write_stdin(
         self,
@@ -264,7 +300,10 @@ class DockerExecRuntime(ExecRuntime):
         Returns:
             RuntimeResult with execution details
         """
-        run_args = self._build_docker_run_command(env)
+        container_name = f"slop-code-exec-{uuid.uuid4().hex[:12]}"
+        run_args = self._build_docker_run_command(
+            env, container_name=container_name
+        )
 
         # Add -i flag for stdin support (must be before the image name)
         if stdin is not None:
@@ -275,6 +314,7 @@ class DockerExecRuntime(ExecRuntime):
         logger.debug(
             "Executing single-shot docker run",
             command=self._command[:200],
+            container_name=container_name,
             timeout=timeout,
             has_stdin=stdin is not None,
             verbose=True,
@@ -291,6 +331,7 @@ class DockerExecRuntime(ExecRuntime):
                 stdin=subprocess.PIPE if stdin is not None else None,
             )
             self._process = proc
+            self._container_name = container_name
         except OSError as exc:
             raise SolutionRuntimeError("Failed to launch docker run") from exc
 
@@ -306,10 +347,19 @@ class DockerExecRuntime(ExecRuntime):
                 stdout_bytes, stderr_bytes = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
+                self._remove_container(container_name)
                 proc.kill()
                 stdout_bytes, stderr_bytes = proc.communicate()
+        except BaseException:
+            self._remove_container(container_name)
+            with contextlib.suppress(Exception):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=5)
+            raise
         finally:
             self._process = None
+            self._container_name = None
             if proc.stdin:
                 with contextlib.suppress(Exception):
                     proc.stdin.close()
@@ -361,7 +411,11 @@ class DockerExecRuntime(ExecRuntime):
         return self._exit_code
 
     def kill(self) -> None:
-        """Kill the running process."""
+        """Kill the running process and remove its container."""
+        container_name = self._container_name
+        self._container_name = None
+        if container_name is not None:
+            self._remove_container(container_name)
         proc = self._process
         if proc is not None:
             with contextlib.suppress(Exception):
