@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
 import pytest
+from docker.errors import APIError
+from docker.errors import DockerException
+from docker.errors import NotFound
 
 from slop_code.execution.docker_runtime.exec import DockerExecRuntime
 from slop_code.execution.docker_runtime.models import DockerConfig
@@ -15,6 +19,7 @@ from slop_code.execution.docker_runtime.models import DockerEnvironmentSpec
 from slop_code.execution.models import CommandConfig
 from slop_code.execution.models import SetupConfig
 from slop_code.execution.runtime import RuntimeResult
+from slop_code.execution.runtime import SolutionRuntimeError
 from slop_code.execution.shared import HANDLE_ENTRY_NAME
 
 from .conftest import docker_available
@@ -349,6 +354,71 @@ class TestDockerExecRuntimeBuildDockerRunCommand:
             # Entry script should NOT be written
             assert not (tmp_path / HANDLE_ENTRY_NAME).exists()
 
+    def test_includes_container_name_when_provided(
+        self, docker_spec: DockerEnvironmentSpec, tmp_path: Path
+    ) -> None:
+        """Docker run command includes --name only when a name is provided."""
+        with patch("slop_code.execution.docker_runtime.exec.docker"):
+            runtime = DockerExecRuntime(
+                spec=docker_spec,
+                working_dir=tmp_path,
+                command="echo test",
+                static_assets={},
+                is_evaluation=False,
+                ports={},
+                mounts={},
+                env_vars={},
+                setup_command=None,
+                disable_setup=True,
+            )
+            args_without = runtime._build_docker_run_command({})
+            assert "--name" not in args_without
+
+            args_with = runtime._build_docker_run_command(
+                {}, container_name="slop-code-exec-deadbeef1234"
+            )
+            name_idx = args_with.index("--name")
+            assert args_with[name_idx + 1] == "slop-code-exec-deadbeef1234"
+
+    def test_run_command_log_hides_secret_env_values(
+        self, docker_spec: DockerEnvironmentSpec, tmp_path: Path
+    ) -> None:
+        """The debug log masks secret env values while returned args keep them."""
+        with (
+            patch("slop_code.execution.docker_runtime.exec.docker"),
+            patch("slop_code.execution.docker_runtime.exec.logger") as logger,
+        ):
+            runtime = DockerExecRuntime(
+                spec=docker_spec,
+                working_dir=tmp_path,
+                command="echo test",
+                static_assets={},
+                is_evaluation=False,
+                ports={},
+                mounts={},
+                env_vars={"ANTHROPIC_API_KEY": "sk-ant-secret-123"},
+                setup_command=None,
+                disable_setup=True,
+            )
+            args = runtime._build_docker_run_command(
+                {
+                    "SERVICE_AUTH_TOKEN": "tok-secret-value-456",
+                    "HOME": "/home/agent",
+                }
+            )
+            assert "ANTHROPIC_API_KEY=sk-ant-secret-123" in args
+            assert "SERVICE_AUTH_TOKEN=tok-secret-value-456" in args
+            logged = next(
+                call.kwargs["args"]
+                for call in logger.debug.call_args_list
+                if call.args == ("Built docker run command",)
+            )
+            assert "ANTHROPIC_API_KEY=***redacted***" in logged
+            assert "SERVICE_AUTH_TOKEN=***redacted***" in logged
+            assert "HOME=/home/agent" in logged
+            assert not any("sk-ant-secret-123" in arg for arg in logged)
+            assert not any("tok-secret-value-456" in arg for arg in logged)
+
 
 class TestDockerExecRuntimeUser:
     """Tests for user property."""
@@ -467,6 +537,221 @@ class TestDockerExecRuntimeKill:
             )
             # Should not raise
             runtime.kill()
+
+    def test_kill_force_removes_container_and_kills_process(
+        self,
+        docker_spec: DockerEnvironmentSpec,
+        tmp_path: Path,
+        mock_docker_client: MagicMock,
+        mock_container: MagicMock,
+    ) -> None:
+        """Kill removes the named container before killing the CLI process."""
+        mock_docker_client.containers.get.return_value = mock_container
+        mock_proc = MagicMock()
+
+        with patch(
+            "slop_code.execution.docker_runtime.exec.docker.from_env",
+            return_value=mock_docker_client,
+        ):
+            runtime = DockerExecRuntime.spawn(
+                environment=docker_spec,
+                working_dir=tmp_path,
+                command="sleep 60",
+            )
+            runtime._container_name = "slop-code-exec-abc123def456"
+            runtime._process = mock_proc
+
+            runtime.kill()
+
+            mock_docker_client.containers.get.assert_called_once_with(
+                "slop-code-exec-abc123def456"
+            )
+            mock_container.remove.assert_called_once_with(force=True)
+            mock_proc.kill.assert_called_once()
+            mock_proc.wait.assert_called_once_with(timeout=5)
+            assert runtime._container_name is None
+            assert runtime._process is None
+
+            # Subsequent kill is a no-op
+            runtime.kill()
+            mock_docker_client.containers.get.assert_called_once()
+
+
+class TestDockerExecRuntimeExecuteContainerLifecycle:
+    """Tests for container naming and cleanup during execute()."""
+
+    def test_execute_normal_completion_uses_unique_name_without_forced_remove(
+        self,
+        docker_spec: DockerEnvironmentSpec,
+        tmp_path: Path,
+        mock_docker_client: MagicMock,
+    ) -> None:
+        """Normal runs pass distinct --name values and rely on --rm."""
+        mock_proc = MagicMock()
+        mock_proc.stdin = None
+        mock_proc.returncode = 0
+        mock_proc.communicate.return_value = (b"ok\n", b"")
+
+        with (
+            patch(
+                "slop_code.execution.docker_runtime.exec.docker.from_env",
+                return_value=mock_docker_client,
+            ),
+            patch(
+                "slop_code.execution.docker_runtime.exec.subprocess.Popen",
+                return_value=mock_proc,
+            ) as mock_popen,
+        ):
+            runtime = DockerExecRuntime.spawn(
+                environment=docker_spec,
+                working_dir=tmp_path,
+                command="echo ok",
+                disable_setup=True,
+            )
+            result_1 = runtime.execute(env={}, stdin=None, timeout=10)
+            result_2 = runtime.execute(env={}, stdin=None, timeout=10)
+
+        assert result_1.exit_code == 0
+        assert result_1.timed_out is False
+        assert result_2.exit_code == 0
+        args_1 = mock_popen.call_args_list[0].args[0]
+        args_2 = mock_popen.call_args_list[1].args[0]
+        name_1 = args_1[args_1.index("--name") + 1]
+        name_2 = args_2[args_2.index("--name") + 1]
+        assert name_1.startswith("slop-code-exec-")
+        assert name_2.startswith("slop-code-exec-")
+        assert name_1 != name_2
+        mock_docker_client.containers.get.assert_not_called()
+        assert runtime._container_name is None
+
+    def test_execute_timeout_force_removes_container(
+        self,
+        docker_spec: DockerEnvironmentSpec,
+        tmp_path: Path,
+        mock_docker_client: MagicMock,
+        mock_container: MagicMock,
+    ) -> None:
+        """Timeout force-removes the daemon container in addition to killing CLI."""
+        mock_docker_client.containers.get.return_value = mock_container
+        mock_proc = MagicMock()
+        mock_proc.stdin = None
+        mock_proc.returncode = -9
+        mock_proc.communicate.side_effect = [
+            subprocess.TimeoutExpired(cmd=["docker"], timeout=1.0),
+            (b"partial", b""),
+        ]
+
+        with (
+            patch(
+                "slop_code.execution.docker_runtime.exec.docker.from_env",
+                return_value=mock_docker_client,
+            ),
+            patch(
+                "slop_code.execution.docker_runtime.exec.subprocess.Popen",
+                return_value=mock_proc,
+            ) as mock_popen,
+        ):
+            runtime = DockerExecRuntime.spawn(
+                environment=docker_spec,
+                working_dir=tmp_path,
+                command="sleep 60",
+                disable_setup=True,
+            )
+            result = runtime.execute(env={}, stdin=None, timeout=1.0)
+
+        run_args = mock_popen.call_args.args[0]
+        container_name = run_args[run_args.index("--name") + 1]
+        assert result.timed_out is True
+        assert result.stdout == "partial"
+        mock_docker_client.containers.get.assert_called_once_with(
+            container_name
+        )
+        mock_container.remove.assert_called_once_with(force=True)
+        mock_proc.kill.assert_called_once()
+        assert runtime._container_name is None
+        assert runtime._process is None
+
+    def test_execute_abort_during_stdin_removes_container(
+        self,
+        docker_spec: DockerEnvironmentSpec,
+        tmp_path: Path,
+        mock_docker_client: MagicMock,
+        mock_container: MagicMock,
+    ) -> None:
+        """Aborting after launch (e.g., broken stdin pipe) removes the container."""
+        mock_docker_client.containers.get.return_value = mock_container
+        mock_pipe = MagicMock()
+        mock_pipe.write.side_effect = BrokenPipeError("broken")
+        mock_proc = MagicMock()
+        mock_proc.stdin = mock_pipe
+
+        with (
+            patch(
+                "slop_code.execution.docker_runtime.exec.docker.from_env",
+                return_value=mock_docker_client,
+            ),
+            patch(
+                "slop_code.execution.docker_runtime.exec.subprocess.Popen",
+                return_value=mock_proc,
+            ) as mock_popen,
+        ):
+            runtime = DockerExecRuntime.spawn(
+                environment=docker_spec,
+                working_dir=tmp_path,
+                command="cat",
+                disable_setup=True,
+            )
+            with pytest.raises(
+                SolutionRuntimeError, match="Failed to write stdin"
+            ):
+                runtime.execute(env={}, stdin="payload", timeout=10.0)
+
+        run_args = mock_popen.call_args.args[0]
+        container_name = run_args[run_args.index("--name") + 1]
+        mock_docker_client.containers.get.assert_called_once_with(
+            container_name
+        )
+        mock_container.remove.assert_called_once_with(force=True)
+        mock_proc.kill.assert_called_once()
+        mock_proc.wait.assert_called_once_with(timeout=5)
+        assert runtime._container_name is None
+        assert runtime._process is None
+
+    def test_remove_container_handles_missing_client_and_docker_errors(
+        self,
+        docker_spec: DockerEnvironmentSpec,
+        tmp_path: Path,
+        mock_docker_client: MagicMock,
+    ) -> None:
+        """Container removal ignores NotFound, API/Docker errors, and closed client."""
+        with patch(
+            "slop_code.execution.docker_runtime.exec.docker.from_env",
+            return_value=mock_docker_client,
+        ):
+            runtime = DockerExecRuntime.spawn(
+                environment=docker_spec,
+                working_dir=tmp_path,
+                command="echo test",
+            )
+
+            # NotFound when container already exited and --rm removed it
+            mock_docker_client.containers.get.side_effect = NotFound("gone")
+            runtime._remove_container("slop-code-exec-gone")
+
+            # APIError / DockerException (e.g. concurrent removal 409)
+            mock_docker_client.containers.get.side_effect = APIError(
+                "removal in progress"
+            )
+            runtime._remove_container("slop-code-exec-conflict")
+
+            mock_docker_client.containers.get.side_effect = DockerException(
+                "daemon error"
+            )
+            runtime._remove_container("slop-code-exec-err")
+
+            # Already cleaned up (client is None)
+            runtime.cleanup()
+            runtime._remove_container("slop-code-exec-after-cleanup")
 
 
 class TestDockerExecRuntimeCleanup:
