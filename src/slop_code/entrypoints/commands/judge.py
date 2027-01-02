@@ -21,6 +21,7 @@ from slop_code.entrypoints.commands import common
 from slop_code.entrypoints.config import loader as config_loader
 from slop_code.entrypoints.evaluation.metrics import create_problem_reports
 from slop_code.entrypoints.evaluation.metrics import update_results_jsonl
+from slop_code.entrypoints.utils import count_expected_checkpoints
 from slop_code.entrypoints.utils import display_and_save_summary
 from slop_code.evaluation import ProblemConfig
 from slop_code.evaluation import get_available_problems
@@ -456,7 +457,9 @@ def judge_evaluate(
     with (run_dir / CONFIG_FILENAME).open("r") as f:
         config = yaml.safe_load(f)
     # Display and save summary statistics (updates result.json)
-    expected_checkpoints = sum(len(p.checkpoints) for p in problems_to_eval)
+    expected_checkpoints = count_expected_checkpoints(
+        config, problem_root
+    ) or sum(len(p.checkpoints) for p in problems_to_eval)
     summary = display_and_save_summary(
         results_file, run_dir, config, console, expected_checkpoints
     )

@@ -376,10 +376,13 @@ def count_expected_checkpoints(config: dict, problems_dir: Path) -> int:
     """Total checkpoints the run was configured to attempt.
 
     Resolves each problem in ``config['problems']`` against ``problems_dir``
-    and sums ``len(problem.checkpoints)``. Skips problems that fail to load
-    with a warning; the remaining sum is the denominator for solve rates.
+    and sums ``len(problem.checkpoints)``. One-shot runs collapse each problem
+    into a single checkpoint, so they count one per problem. Skips problems
+    that fail to load with a warning; the remaining sum is the denominator for
+    solve rates.
     """
     problem_names = config.get("problems") or []
+    one_shot = (config.get("one_shot") or {}).get("enabled", False)
     total = 0
     for name in problem_names:
         problem_path = problems_dir / name
@@ -401,7 +404,8 @@ def count_expected_checkpoints(config: dict, problems_dir: Path) -> int:
                 error=str(e),
             )
             continue
-        total += len(problem_config.checkpoints)
+        num_checkpoints = len(problem_config.checkpoints)
+        total += min(num_checkpoints, 1) if one_shot else num_checkpoints
     return total
 
 
